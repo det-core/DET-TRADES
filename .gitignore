@@ -1,0 +1,6 @@
+node_modules/
+config.js
+uploads/
+logs/
+*.log
+.DS_Store
