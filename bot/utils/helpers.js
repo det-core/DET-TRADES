@@ -93,7 +93,6 @@ function mainMenuKeyboard() {
       ],
       [
         { text: "🛰 Market Watch", callback_data: "menu_marketwatch" },
-        { text: "🎓 Forex Academy", callback_data: "menu_academy" },
       ],
     ],
   };

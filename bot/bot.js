@@ -57,6 +57,7 @@ const {
   banUser,
   unbanUser,
   activateUser,
+  giftSubscription,
   deactivateUser,
   lookupUser,
   postSignal,
@@ -97,7 +98,6 @@ bot.command("support", requireAuth, showSupport);
 bot.command("help", showHelp);
 bot.command("forgotpassword", forgotPassword);
 bot.command("marketwatch", requireAuth, v2.marketWatchCommand);
-bot.command("academy", requireAuth, v2.academyCommand);
 bot.command("calculator", requireAuth, v2.calculator);
 bot.command("journal", requireAuth, v2.journalCommand);
 bot.command("report", requireAuth, v2.reportCommand);
@@ -131,6 +131,21 @@ bot.command("signalstats", adminOnly(v2.signalStatsCommand));
 adminCmd("ban", banUser);
 adminCmd("unban", unbanUser);
 adminCmd("activate", activateUser);
+adminCmd("gift", giftSubscription);
+adminCmd("shutdown", async (ctx) => {
+  const { execFile } = require("child_process");
+  await ctx.reply("Shutdown requested. PM2 will stop DET TRADES; start it again from your server when needed.");
+  execFile("pm2", ["stop", "det-trades-bot"], (err) => {
+    if (err) console.error("PM2 shutdown failed; ensure this bot is managed by PM2:", err.message);
+  });
+});
+adminCmd("restart", async (ctx) => {
+  const { execFile } = require("child_process");
+  await ctx.reply("Restart requested. PM2 will restart DET TRADES.");
+  execFile("pm2", ["restart", "det-trades-bot"], (err) => {
+    if (err) console.error("PM2 restart failed; ensure this bot is managed by PM2:", err.message);
+  });
+});
 adminCmd("deactivate", deactivateUser);
 adminCmd("lookup", lookupUser);
 adminCmd("signal", postSignal);
@@ -189,7 +204,6 @@ bot.on("callback_query", async (ctx) => {
   if (data === "account_change_password") return startPasswordChange(ctx);
   if (data === "account_change_email") return startEmailChange(ctx);
   if (data === "menu_marketwatch") return v2.marketWatchCommand(ctx);
-  if (data === "menu_academy") return v2.academyCommand(ctx);
 
   // ── Pair selection ───────────────────────────────────────
   if (data.startsWith("pair_")) {

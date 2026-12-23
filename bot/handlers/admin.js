@@ -13,35 +13,43 @@ const config = require("../../config");
 // ── Admin help ─────────────────────────────────────────────
 async function showAdminHelp(ctx) {
   const lines = [
-    "├◆ USER MANAGEMENT",
-    "│  /ban <tg_id> <reason>",
+    "├◆ USER & SUBSCRIPTION MANAGEMENT",
+    "│  /ban <tg_id> [reason]",
     "│  /unban <tg_id>",
     "│  /activate <tg_id> <weekly|monthly> <days>",
+    "│  /gift <tg_id> <weekly|monthly> <days> [reason]",
     "│  /deactivate <tg_id>",
     "│  /lookup <tg_id or @username>",
     "",
-    "├◆ SIGNALS",
-    "│  /signal <PAIR> <BULLISH|BEARISH>",
-    "│         <entry_from> <entry_to>",
-    "│         <stop_loss> <tp1> [tp2] [tp3]",
+    "├◆ SIGNAL MANAGEMENT",
+    "│  /signal <PAIR> <BULLISH|BEARISH> <entry_from> <entry_to> <SL> <TP1> [TP2] [TP3]",
     "│  /outcome <signal_id> <win|loss|breakeven>",
+    "│  /signalstats",
     "",
-    "├◆ BROADCASTS",
-    "│  /broadcast <all|free|weekly|monthly>",
-    "│             <message>",
+    "├◆ USER COMMUNICATION",
+    "│  /broadcast <all|free|weekly|monthly> <message>",
+    "│  /reply <tg_id> <message>",
     "",
-    "├◆ CHANNELS",
+    "├◆ CHANNEL & BOT SETTINGS",
     "│  /addchannel <@username>",
     "│  /removechannel <@username>",
     "│  /channels",
-    "",
-    "├◆ BOT SETTINGS",
     "│  /maintenance <on|off>",
     "│  /buttons <on|off>",
-    "│  /reply <tg_id> <message>",
     "",
-    "├◆ STATS",
+    "├◆ MONITORING",
     "│  /stats",
+    "│  /health",
+    "│  /analytics",
+    "│  /aiusage",
+    "",
+    "├◆ PROCESS CONTROL (PM2 REQUIRED)",
+    "│  /shutdown",
+    "│  /restart",
+    "",
+    "User commands: /start /analyze /signals /history /profile /referral",
+    "/subscribe /support /help /forgotpassword /marketwatch",
+    "/calculator /journal /report /scan /news /menu"
   ];
   await ctx.reply(frame("ADMIN PANEL", lines));
 }
@@ -180,6 +188,25 @@ async function activateUser(ctx, args) {
   await ctx.reply(
     frame("PLAN ACTIVATED", [row("TG ID", tgId), row("Plan", planLabel(plan)), row("Days", days)])
   );
+}
+
+
+// ── /gift — complimentary subscription with audit metadata ──
+async function giftSubscription(ctx, args) {
+  const [tgId, plan, daysText, ...reasonParts] = args;
+  if (!tgId || !["weekly", "monthly"].includes(plan)) return ctx.reply("Usage: /gift <tg_id> <weekly|monthly> <days> [reason]");
+  const days = Number.parseInt(daysText, 10);
+  if (!Number.isInteger(days) || days < 1 || days > 365) return ctx.reply("Days must be between 1 and 365.");
+  const snap = await db.collection(Collections.USERS).where("telegram_id", "==", String(tgId)).limit(1).get();
+  if (snap.empty) return ctx.reply(`No user found with Telegram ID ${tgId}.`);
+  const expires = new Date(Date.now() + days * 86400000).toISOString();
+  const reason = reasonParts.join(" ").slice(0, 240) || "Complimentary access";
+  await snap.docs[0].ref.update({
+    subscription: { plan, expires_at: expires, activated_at: new Date().toISOString(), activated_by: String(ctx.from.id), source: "admin_gift", gift_reason: reason },
+    updated_at: new Date().toISOString()
+  });
+  try { await ctx.telegram.sendMessage(Number(tgId), frame("YOU RECEIVED A GIFT SUBSCRIPTION", [row("Plan", planLabel(plan)), row("Duration", `${days} days`), row("Expires", new Date(expires).toLocaleDateString("en-GB")), row("Reason", reason)])); } catch (_) {}
+  return ctx.reply(frame("GIFT SUBSCRIPTION ACTIVATED", [row("Recipient", tgId), row("Plan", planLabel(plan)), row("Duration", `${days} days`), row("Expires", new Date(expires).toLocaleDateString("en-GB")), row("Reason", reason)]));
 }
 
 // ── /deactivate ───────────────────────────────────────────
@@ -442,6 +469,7 @@ module.exports = {
   banUser,
   unbanUser,
   activateUser,
+  giftSubscription,
   deactivateUser,
   lookupUser,
   postSignal,

@@ -42,6 +42,3 @@ tmp/
 temp/
 *.tmp
 *.bak
-
-# Local secrets
-config.js

@@ -1,7 +1,7 @@
 {
   "name": "det-trades-telegram-bot",
-  "version": "3.0.0",
-  "description": "DET Trades V3 — Telegram Forex Intelligence & Trading Management Platform",
+  "version": "3.1.0",
+  "description": "DET Trades V3 \u2014 Telegram Forex Intelligence & Trading Management Platform",
   "main": "bot/start.js",
   "scripts": {
     "start": "node bot/start.js",

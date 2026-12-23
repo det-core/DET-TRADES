@@ -88,7 +88,7 @@ async function handlePairSelect(ctx, pair) {
   const plan = getEffectivePlan(ctx.detUser);
   const isPremium = plan === "weekly" || plan === "monthly";
 
-  session.update(tgId, { step: isPremium ? "analysis_risk" : "analysis_4h", pair });
+  session.update(tgId, { step: isPremium ? "analysis_risk" : "analysis_daily", pair });
 
   const replyFn = async (text, opts) => {
     if (ctx.callbackQuery) {
@@ -117,7 +117,7 @@ async function handlePairSelect(ctx, pair) {
       frame("UPLOAD CHART", [
         `Pair › ${pair}`,
         "",
-        "Send your 4H timeframe chart",
+        "Send your DAILY (1D) timeframe chart",
         "as a photo now.",
       ])
     );
@@ -143,17 +143,17 @@ async function handleRiskSelect(ctx, amount) {
   }
 
   if (amount === "skip") {
-    session.update(tgId, { step: "analysis_4h", risk_amount: null });
+    session.update(tgId, { step: "analysis_daily", risk_amount: null });
   } else {
-    session.update(tgId, { step: "analysis_4h", risk_amount: parseFloat(amount) });
+    session.update(tgId, { step: "analysis_daily", risk_amount: parseFloat(amount) });
   }
 
   await ctx.editMessageText(
-    frame("UPLOAD 4H CHART", [
+    frame("UPLOAD DAILY (1D) CHART", [
       `Pair   › ${sess.pair}`,
       `Risk   › ${amount === "skip" ? "Skipped" : formatCurrency(amount, currency)}`,
       "",
-      "Now send your 4H timeframe",
+      "Now send your DAILY (1D) timeframe",
       "chart as a photo.",
     ])
   );
@@ -171,14 +171,14 @@ async function handleCustomRiskInput(ctx) {
     return true;
   }
 
-  session.update(tgId, { step: "analysis_4h", risk_amount: amount });
+  session.update(tgId, { step: "analysis_daily", risk_amount: amount });
   const currency = ctx.detUser.account_currency || "USD";
   await ctx.reply(
-    frame("UPLOAD 4H CHART", [
+    frame("UPLOAD DAILY (1D) CHART", [
       `Pair   › ${sess.pair}`,
       `Risk   › ${formatCurrency(amount, currency)}`,
       "",
-      "Now send your 4H timeframe",
+      "Now send your DAILY (1D) timeframe",
       "chart as a photo.",
     ])
   );
@@ -189,26 +189,23 @@ async function handleCustomRiskInput(ctx) {
 async function handlePhoto(ctx) {
   const tgId = String(ctx.from.id);
   const sess = session.get(tgId);
-  if (!sess || !["analysis_4h", "analysis_15m"].includes(sess.step)) return false;
+  if (!sess || !["analysis_daily", "analysis_4h", "analysis_1h", "analysis_15m"].includes(sess.step)) return false;
 
   const photo = ctx.message.photo[ctx.message.photo.length - 1];
   const fileUrl = await ctx.telegram.getFileLink(photo.file_id);
   const localPath = await downloadFile(fileUrl.href, `${uuidv4()}.jpg`);
 
-  if (sess.step === "analysis_4h") {
-    session.update(tgId, { step: "analysis_15m", img4h: localPath });
-    await ctx.reply(
-      frame("UPLOAD 15M CHART", [
-        `Pair  › ${sess.pair}`,
-        "4H    › Received",
-        "",
-        "Now send your 15M (15-minute)",
-        "timeframe chart as a photo.",
-      ])
-    );
+  const next = {
+    analysis_daily: { step: "analysis_4h", field: "imgDaily", title: "UPLOAD 4H CHART", prompt: "Daily chart received. Now send your 4-hour (4H) chart." },
+    analysis_4h: { step: "analysis_1h", field: "img4h", title: "UPLOAD 1H CHART", prompt: "4H chart received. Now send your 1-hour (1H) chart." },
+    analysis_1h: { step: "analysis_15m", field: "img1h", title: "UPLOAD 15M CHART", prompt: "1H chart received. Now send your 15-minute (15M) chart." },
+  };
+  if (next[sess.step]) {
+    const n=next[sess.step];
+    session.update(tgId, { step:n.step, [n.field]:localPath });
+    await ctx.reply(frame(n.title,[`Pair › ${sess.pair}`,"Chart received.","",n.prompt]));
     return true;
   }
-
   if (sess.step === "analysis_15m") {
     session.update(tgId, { step: "analysis_processing", img15m: localPath });
     await runAnalysis(ctx, tgId);
@@ -229,7 +226,9 @@ async function runAnalysis(ctx, tgId) {
   try {
     const result = await analyzeChart({
       pair: sess.pair,
+      imageDailyPath: sess.imgDaily,
       image4hPath: sess.img4h,
+      image1hPath: sess.img1h,
       image15mPath: sess.img15m,
       riskAmount: sess.risk_amount || null,
       accountBalance: ctx.detUser.account_balance || null,
@@ -277,7 +276,9 @@ async function runAnalysis(ctx, tgId) {
   } finally {
     // Cleanup temp images
     try {
+      if (sess.imgDaily) fs.unlinkSync(sess.imgDaily);
       if (sess.img4h) fs.unlinkSync(sess.img4h);
+      if (sess.img1h) fs.unlinkSync(sess.img1h);
       if (sess.img15m) fs.unlinkSync(sess.img15m);
     } catch (_) {}
     session.clear(tgId);
@@ -295,17 +296,17 @@ function formatResult(r, plan, user) {
     row("Pair", r.pair),
     row("Session", r.market_session || "—"),
     "",
-    row("Bias", `${biasIcon} ${r.bias} (${r.bias_strength})`),
+    row("Bias", `${biasIcon} ${r.bias} (${r.bias_strength || "UNCONFIRMED"})`),
     row("Confidence", confidenceBar(r.confidence_score)),
-    "",
-    "├◆ ENTRY",
-    row("Zone", `${r.entry_zone?.from} — ${r.entry_zone?.to}`),
-    r.entry_zone?.description ? `│  ${r.entry_zone.description}` : null,
-    "",
-    "├◆ STOP LOSS",
-    row("Price", `${r.stop_loss?.price}`),
-    row("Pips", `${r.stop_loss?.pips}`),
   ];
+  const hasSetup = r.bias !== "NEUTRAL" && r.entry_zone && r.entry_zone.from != null && r.entry_zone.to != null && r.stop_loss?.price != null;
+  if (hasSetup) {
+    lines.push("", "├◆ ENTRY", row("Zone", `${r.entry_zone.from} — ${r.entry_zone.to}`));
+    if (r.entry_zone.description) lines.push(`│  ${r.entry_zone.description}`);
+    lines.push("", "├◆ STOP LOSS", row("Price", `${r.stop_loss.price}`), row("Pips", `${r.stop_loss.pips ?? "—"}`));
+  } else {
+    lines.push("", "NO TRADE SETUP", "│  The timeframes do not provide enough aligned evidence.");
+  }
 
   if (isPremium && r.stop_loss?.lot_size) {
     lines.push(row("Lot Size", r.stop_loss.lot_size));
@@ -314,20 +315,18 @@ function formatResult(r, plan, user) {
     }
   }
 
-  lines.push("", "├◆ TARGETS");
-  lines.push(row("TP1", `${r.tp1?.price}  (${r.tp1?.rr_ratio})`));
-
-  if (isPremium) {
-    if (r.tp2) lines.push(row("TP2", `${r.tp2?.price}  (${r.tp2?.rr_ratio})`));
-    if (r.tp3) lines.push(row("TP3", `${r.tp3?.price}  (${r.tp3?.rr_ratio})`));
-  } else {
-    lines.push("│  TP2, TP3 — Upgrade to Weekly+");
+  if (hasSetup) {
+    lines.push("", "├◆ TARGETS");
+    if (r.tp1?.price != null) lines.push(row("TP1", `${r.tp1.price}  (${r.tp1.rr_ratio || "—"})`));
+    if (isPremium) {
+      if (r.tp2?.price != null) lines.push(row("TP2", `${r.tp2.price}  (${r.tp2.rr_ratio || "—"})`));
+      if (r.tp3?.price != null) lines.push(row("TP3", `${r.tp3.price}  (${r.tp3.rr_ratio || "—"})`));
+    } else lines.push("│  TP2, TP3 — Upgrade to Weekly+");
   }
 
-  if (isMonthly && r.reasoning) {
-    lines.push("", "├◆ REASONING");
-    if (r.reasoning["4h_analysis"]) lines.push(`│  4H › ${r.reasoning["4h_analysis"]}`);
-    if (r.reasoning["15m_analysis"]) lines.push(`│  15M › ${r.reasoning["15m_analysis"]}`);
+  if (r.reasoning) {
+    lines.push("", "├◆ MULTI-TIMEFRAME REASONING");
+    for (const [key,label] of [["1d","DAILY"],["4h","4H"],["1h","1H"],["15m","15M"],["alignment","ALIGNMENT"]]) if (r.reasoning[key]) lines.push(`│  ${label} › ${r.reasoning[key]}`);
     if (r.reasoning.invalidation) lines.push(`│  ⚠ ${r.reasoning.invalidation}`);
   } else if (!isMonthly && isPremium) {
     lines.push("", "│  Full reasoning, Upgrade to Monthly");
@@ -347,9 +346,10 @@ function downloadFile(url, filename) {
     const dest = path.join(UPLOAD_DIR, filename);
     const file = fs.createWriteStream(dest);
     https.get(url, (res) => {
+      if (res.statusCode !== 200) { res.resume(); file.close(); fs.unlink(dest,()=>{}); return reject(new Error(`Telegram image download failed: HTTP ${res.statusCode}`)); }
       res.pipe(file);
       file.on("finish", () => { file.close(); resolve(dest); });
-    }).on("error", reject);
+    }).on("error", (err) => { file.destroy(); fs.unlink(dest,()=>{}); reject(err); });
   });
 }
 
