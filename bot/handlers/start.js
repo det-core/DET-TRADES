@@ -8,6 +8,7 @@ const session = require("../services/session");
 const { frame, mainMenuKeyboard, planLabel } = require("../utils/helpers");
 const { getEffectivePlan } = require("../middleware/guards");
 const config = require("../../config");
+const authentication = require("../../services/authentication");
 
 // ── /start ────────────────────────────────────────────────
 async function handleStart(ctx) {
@@ -31,7 +32,7 @@ async function handleStart(ctx) {
 
   // If user is mid-registration, don't wipe their session — resume instead
   const existingSess = session.get(tgId);
-  const midRegSteps = ["register_email", "register_currency", "register_balance"];
+  const midRegSteps = ["register_email", "register_password", "register_currency", "register_balance"];
   if (existingSess && midRegSteps.includes(existingSess.step)) {
     const stepMessages = {
       register_email: "You were entering your email. Please type it now:",
@@ -111,29 +112,11 @@ async function handleRegistrationStep(ctx) {
       .get();
 
     if (!existing.empty) {
-      // Auto-link this Telegram ID to the existing account
-      const existingUser = { id: existing.docs[0].id, ...existing.docs[0].data() };
-      await updateUserDoc(existingUser.id, {
-        telegram_id: tgId,
-        telegram_username: ctx.from.username || null,
-        updated_at: new Date().toISOString(),
-      });
-      ctx.detUser = { ...existingUser, telegram_id: tgId };
-      session.clear(tgId);
-      return ctx.reply(
-        frame("🔑 ACCOUNT LINKED", [
-          `Welcome back, ${existingUser.name}!`,
-          "",
-          `Plan › ${planLabel(getEffectivePlan(existingUser))}`,
-          "",
-          "Your Telegram is now linked to",
-          "your existing account.",
-        ]),
-        { reply_markup: mainMenuKeyboard() }
-      );
+      session.set(tgId, { step: "login_password", email: text.toLowerCase() });
+      return ctx.reply(frame("ACCOUNT EXISTS", ["An account already uses this email.", "Enter its password to securely link Telegram:"]));
     }
-
-    session.update(tgId, { step: "register_currency", email: text.toLowerCase() });
+    session.update(tgId, { step: "register_password", email: text.toLowerCase() });
+    return ctx.reply(frame("SECURE YOUR ACCOUNT", ["Create a password for your DET Trades account.", "", "Minimum 10 characters, including at least one letter and one number."]));
     return ctx.reply(
       frame("💱 ACCOUNT CURRENCY", [
         "What currency is your trading account in?",
@@ -153,6 +136,11 @@ async function handleRegistrationStep(ctx) {
     );
   }
 
+  if (sess.step === "register_password") {
+    if (!authentication.validPassword(text)) return ctx.reply("Use at least 10 characters, including a letter and a number:");
+    session.update(tgId, { step: "register_currency", password: text });
+    return ctx.reply(frame("💱 ACCOUNT CURRENCY", ["What currency is your trading account in?"]), { reply_markup: { inline_keyboard: [[{ text: "🇺🇸 USD", callback_data: "reg_currency_USD" }, { text: "🇳🇬 NGN", callback_data: "reg_currency_NGN" }]] } });
+  }
   if (sess.step === "register_balance") {
     const amount = parseFloat(text.replace(/,/g, ""));
     if (isNaN(amount) || amount <= 0) {
@@ -188,6 +176,7 @@ async function completeRegistration(ctx, tgId) {
   if (!sess) return;
 
   try {
+    const authUser = await authentication.createAccount(sess.email, sess.password, sess.name);
     const userRef = db.collection(Collections.USERS).doc();
     const now = new Date().toISOString();
     const referralCode = "DET" + Math.random().toString(36).slice(2, 8).toUpperCase();
@@ -197,6 +186,8 @@ async function completeRegistration(ctx, tgId) {
       telegram_username: ctx.from.username || null,
       name: sess.name,
       email: sess.email,
+      auth_uid: authUser.uid,
+      email_verified: false,
       role: "user",
       banned: false,
       subscription: { plan: "free", expires_at: null },
@@ -248,61 +239,24 @@ async function completeRegistration(ctx, tgId) {
 
 // ── Login (link existing account via email) ───────────────
 async function handleLoginPrompt(ctx) {
-  const tgId = String(ctx.from.id);
-  session.set(tgId, { step: "login_email" });
-  await ctx.editMessageText(
-    frame("LOGIN", [
-      "Enter the email address linked",
-      "to your DET Trades account:",
-    ])
-  );
+  session.set(String(ctx.from.id), { step: "login_email" });
+  return ctx.editMessageText(frame("LOGIN", ["Enter the email address linked to your DET Trades account:"]));
 }
-
 async function handleLoginEmailStep(ctx) {
-  const tgId = String(ctx.from.id);
-  const sess = session.get(tgId);
-  if (sess?.step !== "login_email") return;
-
-  const email = ctx.message.text.trim().toLowerCase();
-  const snap = await db
-    .collection(Collections.USERS)
-    .where("email", "==", email)
-    .limit(1)
-    .get();
-
-  if (snap.empty) {
-    return ctx.reply(
-      frame("❌ NOT FOUND", [
-        "No account found with that email.",
-        "",
-        "Check the email or /start to register.",
-      ])
-    );
-  }
-
-  const user = { id: snap.docs[0].id, ...snap.docs[0].data() };
-
-  // Link telegram ID
-  await updateUserDoc(user.id, {
-    telegram_id: tgId,
-    telegram_username: ctx.from.username || null,
-    updated_at: new Date().toISOString(),
-  });
-
-  ctx.detUser = { ...user, telegram_id: tgId };
-  session.clear(tgId);
-
-  await ctx.reply(
-    frame(" LINKED", [
-      `Welcome back, ${user.name}!`,
-      "",
-      `Plan › ${planLabel(getEffectivePlan(user))}`,
-      "",
-      "Your Telegram is now linked.",
-    ]),
-    { reply_markup: mainMenuKeyboard() }
-  );
+  const id=String(ctx.from.id), email=ctx.message.text.trim().toLowerCase();
+  if(!authentication.validEmail(email))return ctx.reply("Enter a valid email address:");
+  const snap=await db.collection(Collections.USERS).where("email","==",email).limit(1).get();
+  if(snap.empty)return ctx.reply("No account found with that email. Use /start to register.");
+  session.set(id,{step:"login_password",email});
+  return ctx.reply(frame("LOGIN",["Enter your DET Trades password.","Use /forgotpassword if you need a reset link."]));
 }
+async function handleLoginPasswordStep(ctx) {
+  const id=String(ctx.from.id), sess=session.get(id);if(sess?.step!=="login_password")return;
+  try {const cred=await authentication.signIn(sess.email,ctx.message.text);const snap=await db.collection(Collections.USERS).where("email","==",sess.email).limit(1).get();if(snap.empty)throw Error("Account profile not found.");const doc=snap.docs[0],user={id:doc.id,...doc.data()};await updateUserDoc(user.id,{auth_uid:cred.localId,telegram_id:id,telegram_username:ctx.from.username||null,last_login_at:new Date().toISOString(),updated_at:new Date().toISOString()});ctx.detUser={...user,telegram_id:id};session.clear(id);return ctx.reply(frame("LOGIN SUCCESSFUL",[`Welcome back, ${user.name}!`,`Plan › ${planLabel(getEffectivePlan(user))}`]),{reply_markup:mainMenuKeyboard()});}
+  catch(e){return ctx.reply(`${e.message}\nTry again or use /forgotpassword.`);}
+}
+async function forgotPassword(ctx){session.set(String(ctx.from.id),{step:"forgot_password_email"});return ctx.reply(frame("PASSWORD RECOVERY",["Enter the email address on your account."]));}
+async function handleForgotPassword(ctx){const id=String(ctx.from.id),sess=session.get(id);if(sess?.step!=="forgot_password_email")return;const email=ctx.message.text.trim().toLowerCase();if(!authentication.validEmail(email))return ctx.reply("Enter a valid email:");try{const link=await authentication.resetLink(email);session.clear(id);return ctx.reply(frame("PASSWORD RESET",["Open this private Firebase reset link:","",link,"Do not share this link."]));}catch(_){session.clear(id);return ctx.reply("Password recovery is unavailable. Contact support.");}}
 
 // ── Send main menu ────────────────────────────────────────
 async function sendMainMenu(ctx, user) {
@@ -397,5 +351,8 @@ module.exports = {
   handleCurrencySelect,
   handleLoginPrompt,
   handleLoginEmailStep,
+  handleLoginPasswordStep,
+  forgotPassword,
+  handleForgotPassword,
   sendMainMenu,
 };

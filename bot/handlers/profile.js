@@ -15,6 +15,7 @@ const {
 } = require("../utils/helpers");
 const { getEffectivePlan } = require("../middleware/guards");
 const config = require("../../config");
+const authentication = require("../../services/authentication");
 
 // ── /profile ──────────────────────────────────────────────
 async function showProfile(ctx) {
@@ -50,6 +51,7 @@ async function showProfile(ctx) {
         { text: " Update Balance", callback_data: "profile_update_balance" },
         { text: " Change Currency", callback_data: "profile_update_currency" },
       ],
+      [{ text: "🔐 Account Security", callback_data: "menu_account_settings" }],
       [{ text: "‹ Back", callback_data: "menu_main" }],
     ],
   };
@@ -297,6 +299,12 @@ async function handleSupportMessage(ctx) {
   return true;
 }
 
+async function showAccountSettings(ctx){return ctx.editMessageText(frame("ACCOUNT SECURITY",[row("Email",ctx.detUser.email),row("Email verified",ctx.detUser.email_verified?"Yes":"Not confirmed")]),{reply_markup:{inline_keyboard:[[{text:"Change password",callback_data:"account_change_password"}],[{text:"Change email",callback_data:"account_change_email"}],[{text:"‹ Back",callback_data:"menu_profile"}]]}});}
+async function startPasswordChange(ctx){session.set(String(ctx.from.id),{step:"account_change_password"});return ctx.editMessageText(frame("CHANGE PASSWORD",["Enter your current password:"]));}
+async function handlePasswordChange(ctx){const id=String(ctx.from.id),ss=session.get(id);if(ss?.step!=="account_change_password")return;if(!ss.currentPassword){session.update(id,{currentPassword:ctx.message.text});return ctx.reply("Enter your new password (10+ characters, letter and number):");}try{const c=await authentication.signIn(ctx.detUser.email,ss.currentPassword);await authentication.updatePassword(c.idToken,ctx.message.text);session.clear(id);return ctx.reply("Password updated successfully.");}catch(e){session.clear(id);return ctx.reply(`Password not changed: ${e.message}`);}}
+async function startEmailChange(ctx){session.set(String(ctx.from.id),{step:"account_change_email"});return ctx.editMessageText(frame("CHANGE EMAIL",["Enter your current password:"]));}
+async function handleEmailChange(ctx){const id=String(ctx.from.id),ss=session.get(id);if(ss?.step!=="account_change_email")return;if(!ss.currentPassword){session.update(id,{currentPassword:ctx.message.text});return ctx.reply("Enter your new email address:");}const email=ctx.message.text.trim().toLowerCase();if(!authentication.validEmail(email))return ctx.reply("Enter a valid email address:");try{const c=await authentication.signIn(ctx.detUser.email,ss.currentPassword);const r=await authentication.updateEmail(c.idToken,email);await updateUserDoc(ctx.detUser.id,{email,email_verified:false,updated_at:new Date().toISOString()});ctx.detUser.email=email;session.clear(id);return ctx.reply(`Email updated to ${email}. Verify it using this private Firebase link:\n${r.verificationLink}`);}catch(e){session.clear(id);return ctx.reply(`Email not changed: ${e.message}`);}}
+
 // ── /help ─────────────────────────────────────────────────
 async function showHelp(ctx) {
   const lines = [
@@ -338,4 +346,9 @@ module.exports = {
   showSupport,
   handleSupportMessage,
   showHelp,
+  showAccountSettings,
+  startPasswordChange,
+  handlePasswordChange,
+  startEmailChange,
+  handleEmailChange,
 };

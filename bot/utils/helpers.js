@@ -91,6 +91,10 @@ function mainMenuKeyboard() {
         { text: "🔗 Referral", callback_data: "menu_referral" },
         { text: "❓ Help", callback_data: "menu_help" },
       ],
+      [
+        { text: "🛰 Market Watch", callback_data: "menu_marketwatch" },
+        { text: "🎓 Forex Academy", callback_data: "menu_academy" },
+      ],
     ],
   };
 }

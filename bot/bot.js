@@ -16,6 +16,9 @@ const {
   handleCurrencySelect,
   handleLoginPrompt,
   handleLoginEmailStep,
+  handleLoginPasswordStep,
+  forgotPassword,
+  handleForgotPassword,
   sendMainMenu,
 } = require("./handlers/start");
 
@@ -39,6 +42,11 @@ const {
   showSupport,
   handleSupportMessage,
   showHelp,
+  showAccountSettings,
+  startPasswordChange,
+  handlePasswordChange,
+  startEmailChange,
+  handleEmailChange,
 } = require("./handlers/profile");
 
 const { showPlans, initiatePayment, verifyPayment } = require("./handlers/subscription");
@@ -65,7 +73,7 @@ const {
 const session = require("./services/session");
 const { isAdmin } = require("./middleware/guards");
 const v2 = require("./handlers/v2");
-const { startScheduler } = require("../../services/monitoring/scheduler");
+const { startScheduler } = require("../services/monitoring/scheduler");
 
 // ── Init bot ──────────────────────────────────────────────
 const bot = new Telegraf(config.TELEGRAM.BOT_TOKEN);
@@ -87,6 +95,9 @@ bot.command("referral", requireAuth, showReferral);
 bot.command("subscribe", requireAuth, showPlans);
 bot.command("support", requireAuth, showSupport);
 bot.command("help", showHelp);
+bot.command("forgotpassword", forgotPassword);
+bot.command("marketwatch", requireAuth, v2.marketWatchCommand);
+bot.command("academy", requireAuth, v2.academyCommand);
 bot.command("calculator", requireAuth, v2.calculator);
 bot.command("journal", requireAuth, v2.journalCommand);
 bot.command("report", requireAuth, v2.reportCommand);
@@ -174,6 +185,11 @@ bot.on("callback_query", async (ctx) => {
   if (data === "menu_subscribe") return showPlans(ctx);
   if (data === "menu_support") return showSupport(ctx);
   if (data === "menu_help") return showHelp(ctx);
+  if (data === "menu_account_settings") return showAccountSettings(ctx);
+  if (data === "account_change_password") return startPasswordChange(ctx);
+  if (data === "account_change_email") return startEmailChange(ctx);
+  if (data === "menu_marketwatch") return v2.marketWatchCommand(ctx);
+  if (data === "menu_academy") return v2.academyCommand(ctx);
 
   // ── Pair selection ───────────────────────────────────────
   if (data.startsWith("pair_")) {
@@ -244,10 +260,12 @@ bot.on("text", async (ctx) => {
   const step = session.getStep(tgId);
 
   // Registration + login flows — handled BEFORE auth check
-  if (["register_name", "register_email", "register_balance"].includes(step)) {
-    return handleRegistrationStep(ctx);
-  }
+  if (["register_name", "register_email", "register_password", "register_balance"].includes(step)) return handleRegistrationStep(ctx);
   if (step === "login_email") return handleLoginEmailStep(ctx);
+  if (step === "login_password") return handleLoginPasswordStep(ctx);
+  if (step === "forgot_password_email") return handleForgotPassword(ctx);
+  if (step === "account_change_password") return handlePasswordChange(ctx);
+  if (step === "account_change_email") return handleEmailChange(ctx);
 
   // Analysis custom risk
   if (step === "analysis_risk_custom") {

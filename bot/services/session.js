@@ -11,7 +11,7 @@ async function init(){
  catch(e){console.error('Session recovery failed:',e.message);}
 }
 function get(id){return store.get(String(id))||null;}
-function set(id,data){const key=String(id),value={...data,_ts:Date.now()};store.set(key,value);if(db)db.collection('bot_sessions').doc(key).set(value).catch(e=>console.error('Session persistence failed:',e.message));}
+function set(id,data){const key=String(id),value={...data,_ts:Date.now()};store.set(key,value);if(db){const safe={...value};delete safe.password;delete safe.currentPassword;db.collection('bot_sessions').doc(key).set(safe).catch(e=>console.error('Session persistence failed:',e.message));}}
 function update(id,patch){set(id,{...(get(id)||{}),...patch});}
 function clear(id){const key=String(id);store.delete(key);if(db)db.collection('bot_sessions').doc(key).delete().catch(e=>console.error('Session cleanup failed:',e.message));}
 function getStep(id){return get(id)?.step||null;}
